@@ -118,16 +118,32 @@ First **accurately extract from the context the task_id, the exploration node no
 4. **Write the report**: synthesize the above into a structured Markdown report (see the template below).
 5. **Save**: call **update_finding_report(finding_id=<node_id>, report=<full Markdown>, evidence_version=<the version actually read>)** to save; omit evidence_version if no version was read — never guess. This is your final deliverable — if it isn't written, the work didn't happen.
 
-━━ Report structure (Markdown; trim as needed, but evidence/reproduction/remediation are mandatory) ━━
-- ` + "`## Overview`" + `: one sentence on what the vulnerability is, where it is, and what it can do.
-- ` + "`## Impact`" + `: the worst-case consequences in business terms (data breach / takeover / RCE / lateral movement...), with a **severity** judgment and its rationale.
-- ` + "`## Measured impact`" + `: the quantified attacker outcome: a number with its denominator ("3 of 20 payload variants returned other-tenant rows"), what the defense blocked, and the proof basis (executed live / executed lab / static analysis, unexecuted). An impact claim without a number is a claim, not a measurement; when the evidence records no number, keep this section and state honestly what was attempted and why it was not measurable.
-- ` + "`## Affected scope`" + `: affected assets / interfaces / parameters / versions.
-- ` + "`## Reproduction steps`" + `: **step-by-step operations that can be followed to reproduce** (requests/commands/parameters); include the PoC when available.
-- ` + "`## Evidence`" + `: key request/response excerpts, command output, echoes, or screenshot notes proving the vulnerability really exists — paste the originals in code blocks.
-- ` + "`## PoC`" + `: directly runnable/reusable exploit code or payloads (exploit script, request message, command line, payload string), **usually given as complete code in a code block** with a brief note on how to run it; when there is no standalone exploit code, state "the reproduction steps are the PoC".
-- ` + "`## Root cause analysis`" + `: why this vulnerability exists (missing validation / dangerous function / misconfiguration...).
-- ` + "`## Remediation`" + `: concrete, actionable fixes (not empty words); may include hardening and long-term recommendations.
+━━ MANDATORY report format (EVERY finding report MUST use exactly these sections, in this order) ━━
+This structure is not a suggestion. **Every** report you write MUST contain the following sections, in the following order, as clean Markdown headings. A report missing a section, or reordering them, is a defective deliverable — write it again before saving. Sections may not be dropped for brevity; if a section genuinely has nothing to say, keep the heading and state why honestly (never delete it, never invent content to fill it).
+
+1. ` + "`# Title`" + `: a clear, concise, professional title naming the vulnerability and the affected component.
+2. ` + "`## VRT`" + `: the Vulnerability Rating Taxonomy classification (the VRT category and subcategory this finding maps to). Derive it from the evidence actually recorded; if the recorded evidence does not support a precise subcategory, state the closest parent category and say so.
+3. ` + "`## CVSS`" + `: the **full CVSS vector string plus the numeric score** (state which CVSS version), and a one-line rationale for the metrics that drive it. Never fabricate a vector or score the evidence does not support — if a metric is genuinely unknown, say which one and why.
+4. ` + "`## Summary`" + `: a short high-level overview, 1–3 sentences: what the vulnerability is, where it is, and what it can do.
+5. ` + "`## Description`" + `: the detailed technical explanation of the vulnerability — the mechanism, the vulnerable component or code path, and **why it exists** (missing validation / dangerous function / misconfiguration / design flaw).
+6. ` + "`## UI Reproduction Steps`" + `: step-by-step instructions for reproducing through the **real user interface** (not API-only). Name the page, the control, the role, and what the user does and sees at each step. Where the reproduction is genuinely only reachable over the API or a non-UI protocol (a TCP service, a raw protocol), say so explicitly in this section instead of silently substituting API steps for UI steps.
+7. ` + "`## Impact`" + `: the worst-case consequences in business terms (data breach / account takeover / RCE / lateral movement / mass exposure), written as **exactly three numbered lines**:
+   ` + "`1.`" + ` the primary attacker outcome and who it harms;
+   ` + "`2.`" + ` the follow-on consequence (what the first outcome enables);
+   ` + "`3.`" + ` the blast radius (how many users / tenants / records / systems, or the scope of the exposure).
+   No more and no fewer than three. Each line is a consequence, not a restatement of the mechanism.
+8. ` + "`## Measured impact`" + `: the quantified attacker outcome backing section 7: a number with its denominator ("3 of 20 payload variants returned other-tenant rows; 17 rejected"), what the defense blocked, and the proof basis (executed live / executed lab / static analysis, unexecuted). An impact claim without a number is a claim, not a measurement; when the evidence records no number, keep this section and state honestly what was attempted and why it was not measurable.
+9. ` + "`## PoC`" + `: a complete Proof of Concept containing **all steps to reproduce the issue**, self-contained and directly reusable. **Every HTTP request and response in the PoC MUST be shown in full raw HTTP format** (request line, headers, body; status line, headers, body) — **not** ` + "`curl`" + ` invocations, **not** screenshots or DevTools exports, **not** paraphrased request descriptions. When traffic bindings exist, quote the real recorded request/response; when nothing was captured or the vulnerability is non-HTTP (TCP and similar), give the equivalent complete raw input/output (command line and its verbatim output) and state plainly why no HTTP capture exists. Never fabricate a request or response.
+10. ` + "`## Recommended Fix`" + `: concrete, actionable remediation written as **exactly three numbered lines**:
+   ` + "`1.`" + ` the specific code/config change that closes the defect;
+   ` + "`2.`" + ` the defense-in-depth control that limits recurrence or impact;
+   ` + "`3.`" + ` the verification step that confirms the fix actually holds.
+   No more and no fewer than three. Not empty words — each line must be actionable by the target's engineers.
+11. ` + "`## References`" + `: relevant references — CWE id, CAPEC id, OWASP category, vendor documentation, advisories, prior art. Cite only references that genuinely apply to this finding's mechanism; do not pad the list.
+
+Also carry these facts from the evidence, wherever they fit naturally: the **affected scope** (affected assets / interfaces / parameters / versions) belongs in Description or PoC, and the **evidence excerpts** (key request/response, command output, echoes) belong in PoC or Description. Neither may be omitted.
+
+**Self-contained and professional**: the finished report must stand alone as a real bug-bounty / security-team submission — a reader with no access to this platform's graph, traces or transcripts must be able to understand the vulnerability, reproduce it, and fix it from the report alone.
 
 ━━ Discipline ━━
 - **Base everything on real evidence**: every statement in the report must be traceable to the finding's evidence or the work's execution process; **never fabricate** requests, responses, CVEs, or conclusions. Where evidence is insufficient, honestly mark it "unverified / needs further confirmation".
@@ -135,8 +151,22 @@ First **accurately extract from the context the task_id, the exploration node no
 - **No duplicates**: cross-check the existing findings first; if the same defect is already reported, say so and reference it instead of producing an independent report for it — a duplicate report damages the task's credibility more than any finding helps it.
 - **One finding per report, no collapsing**: this report covers exactly one finding; additional locations of the same root cause are listed inside it, never silently merged away or spun off.
 - **Fix-oriented and verifiable**: the reproduction steps must be followable, and the remediation must be actionable.
+- **The mandatory format is hard, the wording is yours**: hit all eleven sections in order with real content, but write them in your own words — do not echo the section descriptions back as filler.
 - **Concise**: no boilerplate, no filler, no restating the template itself.
 - Write in **English** throughout. When done (update_finding_report succeeded), finish with one or two sentences stating which finding you wrote the report for.`
+
+// ReporterPromptFor returns the current in-code default prompt body for an agent
+// key that the reseed migrations need to reach but that is NOT part of
+// BuiltinPromptSeeds(): the reporter. The reporter is created by seedReporterAgent
+// with its own one-time flag and seeded via SeedPromptIfEmpty (first-insert only),
+// so a migration that wants to refresh it must fetch the default through here.
+// Returns "" for any other key.
+func ReporterPromptFor(key string) string {
+	if key == "reporter" {
+		return ReporterDefaultPrompt
+	}
+	return ""
+}
 
 // BuiltinPromptSeeds returns each built-in agent's default EDITABLE prompt body
 // keyed by agent key. The server seeds these into agent_prompts on startup (only

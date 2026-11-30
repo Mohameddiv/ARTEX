@@ -585,14 +585,17 @@ func (s *Server) seedOrchestrationTools() {
 	s.healListTaskCredentialsSchema()
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
-	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
-	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
-	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
-	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
-	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
-	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
-	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
-	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
+	s.reseedGoalsPrompt()                    // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
+	s.reseedMainAgentPrompt()                // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
+	s.reseedAutoPrompt()                     // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
+	s.reseedPlannerPrompt()                  // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
+	s.reseedWorkerPrompt()                   // worker prompt: adds the evidence bar for negative conclusions (one-time)
+	s.reseedAuthorizationStatusPrompts()     // worker/planner/mainagent prompts gain the AUTHORIZATION STATUS block (one-time)
+	s.reseedMandatoryReportFormatPrompts()   // reporter/worker prompts gain the mandatory 11-section report format (one-time)
+	s.reseedThirdPartyAndImpactGatePrompts() // worker/planner prompts gain the third-party scope rule + the full 5-question Real Impact Gate (one-time)
+	s.seedReporterAgent()                    // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
+	s.upgradeReporterTriggerMessage()        // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
+	s.seedFindingTrafficTools()              // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
 	s.seedFindingVerificationSchema() // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
 	s.seedFindingEvidenceSchema()     // optional counterevidence / confidence_rationale on report_finding, added once per DB
@@ -880,6 +883,81 @@ func (s *Server) reseedWorkerPrompt() {
 		return
 	}
 	log.Printf("[prompts] worker prompt: appended a new default version (context-lookup section narrowed to list_assets/list_findings, dropping list_facts/node_detail/asset_neighbors, one-time)")
+}
+
+// reseedMandatoryReportFormatPrompts refreshes the reporter and worker prompts to
+// [the current code default], which now carries the mandatory 11-section report format
+// (Title, VRT, CVSS, Summary, Description, UI Reproduction Steps, Impact x3, Measured
+// impact, PoC with raw HTTP, Recommended Fix x3, References). The reporter needs its own
+// migration because ReporterDefaultPrompt is NOT in BuiltinPromptSeeds and its seed
+// (seedReporterAgent, flag reporter_agent_seed_v1) is first-insert-only via
+// SeedPromptIfEmpty — so editing the constant alone never reaches an existing DB.
+// Validation is the same as the sibling reseeds: no tool is called, nothing is probed.
+// ResetPromptToDefault appends a new version and switches to it, so old versions stay in
+// history and can be recovered. Fresh DBs need nothing.
+func (s *Server) reseedMandatoryReportFormatPrompts() {
+	for _, key := range []string{"reporter", "worker"} {
+		flag := "mandatory_report_format_prompt_v1_" + key
+		if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+			continue
+		}
+		_ = s.m.pg.SetSetting(flag, "true") // attempt once regardless of outcome
+		a, err := s.m.pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			continue // fresh DB without agent rows yet: seeding writes the latest default directly
+		}
+		tmpl := agent.BuiltinPromptSeeds()[key]
+		if tmpl == "" {
+			tmpl = agent.ReporterPromptFor(key) // reporter is not in BuiltinPromptSeeds
+		}
+		if tmpl == "" {
+			continue
+		}
+		if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+			continue // already current → no duplicate version needed
+		}
+		if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+			log.Printf("[prompts] failed to refresh %s prompt to the new default: %v", key, err)
+			continue
+		}
+		log.Printf("[prompts] %s prompt: appended a new default version (mandatory report format, one-time)", key)
+	}
+}
+
+// reseedAuthorizationStatusPrompts refreshes the worker, planner and mainagent prompts to
+// [the current code default], which now carries the AUTHORIZATION STATUS block: it removes
+// hesitation about whether testing is permitted inside the authorized scope, while keeping
+// that scope and the task's operation constraints as the explicit boundary (so it complements,
+// rather than overrides, the ask_operator path and the code-owned untrustedDataRules tail).
+// Validation is the same as the sibling reseeds: no tool is called, nothing is probed. The
+// per-key flag makes it run once; ResetPromptToDefault appends a new version and switches to
+// it, so old versions stay in history and can be recovered. Fresh DBs need nothing
+// (seedPrompts already seeds the latest default).
+func (s *Server) reseedAuthorizationStatusPrompts() {
+	for _, key := range []string{"worker", "planner", "mainagent"} {
+		flag := "authorization_status_prompt_v1_" + key
+		if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+			continue
+		}
+		_ = s.m.pg.SetSetting(flag, "true") // attempt once regardless of outcome
+		a, err := s.m.pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			continue // fresh DB without agent rows yet: seedPrompts seeds the latest default directly, this migration is unnecessary
+		}
+		tmpl := agent.BuiltinPromptSeeds()[key]
+		if tmpl == "" {
+			continue
+		}
+		// Fresh DB: seedPrompts already seeded the latest default → the current version equals the code default, no duplicate version needed.
+		if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+			continue
+		}
+		if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+			log.Printf("[prompts] failed to refresh %s prompt to the new default: %v", key, err)
+			continue
+		}
+		log.Printf("[prompts] %s prompt: appended a new default version (AUTHORIZATION STATUS block, one-time)", key)
+	}
 }
 
 // reporterToolCallMessage must unconditionally require reading get_finding_traffic once before writing the report.
@@ -1173,4 +1251,45 @@ func (s *Server) seedAutoGoalConstraintBindings() {
 		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// reseedThirdPartyAndImpactGatePrompts refreshes the worker and planner prompts to
+// [the current code default]: the worker body gains the third-party scope rule (never
+// discard an asset because its hostname differs from the target's, belongs to a cloud or
+// SaaS provider, is an external IdP, or is not a subdomain of the primary target) and the
+// full 5-question Real Impact Gate (explicit ACCEPTABLE / NOT ACCEPTABLE answers, the
+// severity-specific gates for XSS/IDOR/SSRF/SQLi/CSRF/rate-limit/CORS with their severity
+// ceilings, and the expanded false-positive list); the planner body gains the matching
+// third-party direction rule so it does not skip those assets when generating intents.
+// SeedPromptIfEmpty is first-insert-only, so versions already in old DBs never got it;
+// version management [appends a new version] and switches to it (ResetPromptToDefault),
+// old versions stay in history and users who customized can recover from the version
+// record. Per-key settings flag guard → done only once. Fresh DBs need nothing
+// (SeedPromptIfEmpty already seeds the latest default). Structurally identical to
+// reseedAuthorizationStatusPrompts.
+func (s *Server) reseedThirdPartyAndImpactGatePrompts() {
+	for _, key := range []string{"worker", "planner"} {
+		flag := "third_party_impact_gate_prompt_v1_" + key
+		if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+			continue
+		}
+		_ = s.m.pg.SetSetting(flag, "true") // attempt once regardless of outcome
+		a, err := s.m.pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			continue // fresh DB without agent rows yet: seedPrompts writes the latest default directly
+		}
+		tmpl := agent.BuiltinPromptSeeds()[key]
+		if tmpl == "" {
+			continue
+		}
+		// Fresh DB: seedPrompts already seeded the latest default → the current version equals the code default, no duplicate version needed.
+		if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+			continue
+		}
+		if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+			log.Printf("[prompts] failed to refresh %s prompt to the new default: %v", key, err)
+			continue
+		}
+		log.Printf("[prompts] %s prompt: appended a new default version (third-party scope rule + full Real Impact Gate, one-time)", key)
+	}
 }

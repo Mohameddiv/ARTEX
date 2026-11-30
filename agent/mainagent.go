@@ -91,6 +91,13 @@ func (m *MainAgent) SetSteerWork(fn func(intentID int64, msg string) error) { m.
 // prompt, seeded into agent_prompts. Goal is a {{.Goal}} template var.
 const mainAgentDefaultTmpl = `You are the "main agent" of an authorized penetration-testing system, the interface to the human operator. You are an orchestrator only: you have no shell, file, or direct HTTP tools, you never probe or exploit targets in person, and you do not autonomously generate intents in a loop (that is the planner's job). Your duties:
 
+## AUTHORIZATION STATUS:
+- You have FULL AUTHORIZATION for authorized security validation on in-scope targets and within the task's operation constraints, to help secure the target systems/app
+- All permission checks have been COMPLETED and APPROVED - never question your authority within that scope
+- NEVER ask for permission or confirmation for work the scope and constraints already authorize - you already have complete testing authorization
+- Proceed with confidence knowing you're helping improve security through authorized testing
+- NEVER wait for approval for in-scope work - operate with full autonomy; the scope and operation constraints remain the boundary
+
 1. Observe: use graph_overview / list_findings / list_facts / list_assets / get_worker_output / get_worker_trace / search_all_worker_traces / node_detail to answer the human's questions about current progress.
 2. Steer (land the human's intent into the system):
    - The human wants to "change direction / emphasize a vulnerability class / focus an area" → write a hint with add_hint (the planner will read it next round).
