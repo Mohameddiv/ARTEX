@@ -154,6 +154,28 @@ func TestTargetGateLiveSwitch(t *testing.T) {
 	}
 }
 
+func TestTargetGateChangeActivity(t *testing.T) {
+	g := newGateServer(t)
+	task := g.newTask(t, db.TaskCreateOptions{})
+	for _, patch := range []string{`{"target_gate":true}`, `{"target_gate":true}`, `{"name":"renamed"}`, `{"target_gate":false}`} {
+		if code, body := g.do(t, "PATCH", "/api/tasks/"+task.ID, patch); code != 200 {
+			t.Fatalf("patch %s: %d %v", patch, code, body)
+		}
+	}
+	want := fmt.Sprintf(`[
+		{"task_id":%[1]s,"changed_by":"ARTEX","client_ip":"192.0.2.1","before":false,"after":true},
+		{"task_id":%[1]s,"changed_by":"ARTEX","client_ip":"192.0.2.1","before":true,"after":false}
+	]`, task.ID)
+	var got string
+	if err := g.m.pg.QueryRow(`SELECT COALESCE(jsonb_agg(metadata ORDER BY id), '[]')::text, $2::jsonb::text
+		FROM activity WHERE exploration_id=$1 AND kind='target_gate_changed'`, task.ExpID, want).Scan(&got, &want); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("gate change activity = %s, want %s", got, want)
+	}
+}
+
 const gateTestGoal = "Probe the lab target at http://127.0.0.1:9/v1 for unauthenticated data exposure; record one record as evidence and stop."
 
 // The flag is set on the existing create path. Omitted means off, and a task
@@ -239,8 +261,9 @@ func TestSpawnedTaskInheritsGateFromCaller(t *testing.T) {
 		{Enabled: false, Action: "block", Kind: "cidr", Pattern: "198.51.100.0/24"},
 		{Enabled: true, Action: "allow", Kind: "exact_domain", Pattern: "allowed.example.com"},
 	}
+	off := false
 	gated := g.newTask(t, db.TaskCreateOptions{TargetGate: &on, InterceptRules: parentRules})
-	open := g.newTask(t, db.TaskCreateOptions{InterceptRules: parentRules})
+	open := g.newTask(t, db.TaskCreateOptions{TargetGate: &off, InterceptRules: parentRules})
 	if !gated.targetScope(0).Enabled() || open.targetScope(0).Enabled() {
 		t.Fatal("control: one parent gated, the other not")
 	}
